@@ -1,110 +1,119 @@
 
-from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
 
-from src.models.event import Event, EventSchedule
-from src.schemas.event import EventCreate, EventUpdate, ScheduleCreate
+from src.database import get_db
+from src.services.event_service import (
+    create_event,
+    get_event,
+    get_all_events,
+    update_event,
+    delete_event,
+    add_event_schedule,
+)
+from src.models.events import (
+    EventCreate,
+    EventUpdate,
+    ScheduleCreate,
+)
 
-
-def create_event(db: Session, event_data: EventCreate):
-
-    event_dict = event_data.model_dump(exclude={"schedules"})
-
-    event = Event(**event_dict)
-
-    # Add event schedules
-    for schedule_data in event_data.schedules:
-        schedule = EventSchedule(
-            **schedule_data.model_dump()
-        )
-        event.schedules.append(schedule)
-
-    db.add(event)
-    db.commit()
-
-    db.refresh(event)
-
-    return event
+router = APIRouter(
+    prefix="/events",
+    tags=["Events"]
+)
 
 
-def get_event(db: Session, event_id: int):
-
-    stmt = (
-        select(Event)
-        .options(selectinload(Event.schedules))
-        .where(Event.id == event_id)
-    )
-
-    return db.scalar(stmt)
-
-
-def get_all_events(db: Session):
-
-    stmt = (
-        select(Event)
-        .options(selectinload(Event.schedules))
-        .order_by(Event.start_date)
-    )
-
-    return db.scalars(stmt).all()
-
-
-def update_event(
-    db: Session,
-    event_id: int,
-    event_data: EventUpdate
+# CREATE EVENT
+@router.post("/", status_code=status.HTTP_201_CREATED)
+def create_new_event(
+    event_data: EventCreate,
+    db: Session = Depends(get_db)
 ):
+    return create_event(db, event_data)
 
+
+# GET ALL EVENTS
+@router.get("/")
+def read_all_events(
+    db: Session = Depends(get_db)
+):
+    return get_all_events(db)
+
+
+# GET EVENT BY ID
+@router.get("/{event_id}")
+def read_event(
+    event_id: int,
+    db: Session = Depends(get_db)
+):
     event = get_event(db, event_id)
 
     if not event:
-        return None
-
-    update_data = event_data.model_dump(
-        exclude_unset=True,
-        exclude={"schedules"}
-    )
-
-    for key, value in update_data.items():
-        setattr(event, key, value)
-
-    db.commit()
-    db.refresh(event)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found"
+        )
 
     return event
 
 
-def delete_event(db: Session, event_id: int):
-
-    event = db.get(Event, event_id)
-
-    if not event:
-        return False
-
-    db.delete(event)
-    db.commit()
-
-    return True
-
-
-def add_event_schedule(
-    db: Session,
+# UPDATE EVENT
+@router.put("/{event_id}")
+def update_existing_event(
     event_id: int,
-    schedule_data: ScheduleCreate
+    event_data: EventUpdate,
+    db: Session = Depends(get_db)
 ):
-
-    event = db.get(Event, event_id)
+    event = update_event(db, event_id, event_data)
 
     if not event:
-        return None
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found"
+        )
 
-    schedule = EventSchedule(
-        event_id=event_id,
-        **schedule_data.model_dump()
+    return event
+
+
+# DELETE EVENT
+@router.delete("/{event_id}")
+def remove_event(
+    event_id: int,
+    db: Session = Depends(get_db)
+):
+    deleted = delete_event(db, event_id)
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found"
+        )
+
+    return {
+        "message": "Event deleted successfully"
+    }
+
+
+# ADD SCHEDULE TO EVENT
+@router.post(
+    "/{event_id}/schedules",
+    status_code=status.HTTP_201_CREATED
+)
+def create_event_schedule(
+    event_id: int,
+    schedule_data: ScheduleCreate,
+    db: Session = Depends(get_db)
+):
+    schedule = add_event_schedule(
+        db,
+        event_id,
+        schedule_data
     )
 
-    db.add(schedule)
-    db.commit()
-    db.refresh(schedule)
+    if not schedule:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found"
+        )
 
     return schedule
